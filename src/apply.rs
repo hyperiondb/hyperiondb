@@ -1,8 +1,18 @@
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const SQL_TIMEOUT: Duration = Duration::from_secs(10);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1200);
+const WATCHDOG_RESPAWN_DELAY: Duration = Duration::from_secs(5);
+
+fn reap_detached(mut child: Child) {
+    let _ = std::thread::Builder::new()
+        .name(String::from("pg_replica-reap"))
+        .spawn(move || {
+            unsafe { crate::raft_node::block_all_signals() };
+            let _ = child.wait();
+        });
+}
 
 fn output_with_timeout(mut command: Command, timeout: Duration) -> Option<Output> {
     command
@@ -53,7 +63,7 @@ pub fn spawn_rejoin(
     passfile: &str,
     standby_conninfo: &str,
 ) -> bool {
-    Command::new("setsid")
+    let spawned = Command::new("setsid")
         .arg("bash")
         .arg(script)
         .arg(pgbin)
@@ -66,8 +76,14 @@ pub fn spawn_rejoin(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn()
-        .is_ok()
+        .spawn();
+    match spawned {
+        Ok(child) => {
+            reap_detached(child);
+            true
+        }
+        Err(_) => false,
+    }
 }
 
 pub fn write_heartbeat(path: &str) {
@@ -81,7 +97,7 @@ pub fn write_heartbeat(path: &str) {
     }
 }
 
-pub fn spawn_watchdog(
+pub fn start_watchdog(
     script: &str,
     psql: &str,
     host: &str,
@@ -90,19 +106,33 @@ pub fn spawn_watchdog(
     node_id: u64,
     user: &str,
 ) -> bool {
-    Command::new("setsid")
-        .arg("bash")
-        .arg(script)
-        .arg(psql)
-        .arg(host)
-        .arg(port)
-        .arg(heartbeat)
-        .arg(node_id.to_string())
-        .arg(user)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
+    let args = [
+        String::from("bash"),
+        script.to_string(),
+        psql.to_string(),
+        host.to_string(),
+        port.to_string(),
+        heartbeat.to_string(),
+        node_id.to_string(),
+        user.to_string(),
+    ];
+    std::thread::Builder::new()
+        .name(String::from("pg_replica-watchdog"))
+        .spawn(move || {
+            unsafe { crate::raft_node::block_all_signals() };
+            loop {
+                let spawned = Command::new("setsid")
+                    .args(&args)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn();
+                if let Ok(mut child) = spawned {
+                    let _ = child.wait();
+                }
+                std::thread::sleep(WATCHDOG_RESPAWN_DELAY);
+            }
+        })
         .is_ok()
 }
 

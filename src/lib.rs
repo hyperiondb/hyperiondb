@@ -191,7 +191,7 @@ pub extern "C-unwind" fn pg_replica_supervisor_main(_arg: pg_sys::Datum) {
     let watchdog_script = config::watchdog_script();
     let apply_user = config::apply_user();
     if !watchdog_script.is_empty() {
-        if apply::spawn_watchdog(
+        if apply::start_watchdog(
             &watchdog_script,
             &psql,
             &my_host,
@@ -200,7 +200,9 @@ pub extern "C-unwind" fn pg_replica_supervisor_main(_arg: pg_sys::Datum) {
             node_id,
             &apply_user,
         ) {
-            pgrx::log!("pg_replica: node {} deadman watchdog spawned", node_id);
+            pgrx::log!("pg_replica: node {} deadman watchdog started", node_id);
+        } else {
+            pgrx::log!("pg_replica: node {} deadman watchdog thread failed to start", node_id);
         }
     }
 
@@ -273,17 +275,6 @@ pub extern "C-unwind" fn pg_replica_supervisor_main(_arg: pg_sys::Datum) {
         }
         last_loop = loop_now;
         apply::write_heartbeat(&heartbeat_file);
-        if !watchdog_script.is_empty() && ticks % 50 == 49 {
-            apply::spawn_watchdog(
-                &watchdog_script,
-                &psql,
-                &my_host,
-                &my_port,
-                &heartbeat_file,
-                node_id,
-                &apply_user,
-            );
-        }
 
         while let Some((from, payload)) = handle.try_recv_gossip() {
             last_heard.insert(from, Instant::now());
