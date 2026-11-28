@@ -154,7 +154,7 @@ impl RaftHandle {
     }
 }
 
-unsafe fn block_all_signals() {
+pub(crate) unsafe fn block_all_signals() {
     let mut all: libc::sigset_t = std::mem::zeroed();
     let mut old: libc::sigset_t = std::mem::zeroed();
     libc::sigfillset(&mut all);
