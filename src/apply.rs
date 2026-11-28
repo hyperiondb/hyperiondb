@@ -1,17 +1,29 @@
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const SQL_TIMEOUT: Duration = Duration::from_secs(10);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1200);
 const WATCHDOG_RESPAWN_DELAY: Duration = Duration::from_secs(5);
 
-fn reap_detached(mut child: Child) {
-    let _ = std::thread::Builder::new()
+static REJOIN_RUNNING: AtomicBool = AtomicBool::new(false);
+
+fn reap_detached(mut child: Child, running: &'static AtomicBool) {
+    running.store(true, Ordering::Release);
+    let reaper = std::thread::Builder::new()
         .name(String::from("pg_replica-reap"))
         .spawn(move || {
             unsafe { crate::raft_node::block_all_signals() };
             let _ = child.wait();
+            running.store(false, Ordering::Release);
         });
+    if reaper.is_err() {
+        running.store(false, Ordering::Release);
+    }
+}
+
+pub fn rejoin_running() -> bool {
+    REJOIN_RUNNING.load(Ordering::Acquire)
 }
 
 fn output_with_timeout(mut command: Command, timeout: Duration) -> Option<Output> {
@@ -79,7 +91,7 @@ pub fn spawn_rejoin(
         .spawn();
     match spawned {
         Ok(child) => {
-            reap_detached(child);
+            reap_detached(child, &REJOIN_RUNNING);
             true
         }
         Err(_) => false,

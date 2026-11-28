@@ -534,6 +534,7 @@ pub extern "C-unwind" fn pg_replica_supervisor_main(_arg: pg_sys::Datum) {
                 && applied_primary == decided_primary
                 && !timeline_checked
                 && !rejoining
+                && !apply::rejoin_running()
                 && !rejoin_script.is_empty()
                 && ticks >= timeline_backoff
             {
@@ -716,6 +717,7 @@ pub extern "C-unwind" fn pg_replica_supervisor_main(_arg: pg_sys::Datum) {
                 && decided_primary != 0
                 && decided_primary != node_id
                 && !rejoining
+                && !apply::rejoin_running()
                 && !rejoin_script.is_empty()
             {
                 if let Some(member) = pg_members.iter().find(|member| member.id == decided_primary) {
